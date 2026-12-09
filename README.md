@@ -39,8 +39,10 @@ cp .env.example .env
 # 3. 准备音乐目录（或在 .env 中设置 MUSIC_PATH 指向你的音乐库）
 mkdir -p music
 
-# 4. 启动
-docker compose up -d --build
+# 4. 启动（默认拉取 Docker Hub 预构建镜像，支持 amd64 / arm64，无需本地编译）
+docker compose up -d
+
+# 如需用本地源码构建，见下方「docker compose 构建方法」
 
 # 5. 打开浏览器并登录
 open http://localhost:8000
@@ -95,7 +97,18 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 项目已配置 GitHub Actions，push 到 `main` 或打 `v*` 标签时会自动构建 **amd64 + arm64 双架构**镜像并推送到 Docker Hub。
 
-### 使用已发布的镜像
+### 使用已发布的镜像（推荐）
+
+预构建镜像 `dh1510/music-tag-editor:latest` 同时支持 **amd64**（x86_64/Intel/AMD）和 **arm64**（Apple Silicon/ARM 服务器），拉取时会自动选择匹配当前机器的架构。
+
+用 Docker Compose 启动（默认即拉取该镜像，无需本地编译）：
+
+```bash
+cp .env.example .env      # 设置管理员密码与音乐库路径
+docker compose up -d
+```
+
+或直接用 `docker run`：
 
 ```bash
 docker run -d --name music-tag-editor \
@@ -104,10 +117,32 @@ docker run -d --name music-tag-editor \
   -v ./config:/config \
   -e ADMIN_USER=admin \
   -e ADMIN_PASSWORD=你的强密码 \
-  <你的DockerHub用户名>/music-tag-editor:latest
+  dh1510/music-tag-editor:latest
 ```
 
-或在 `docker-compose.yml` 中把 `build: .` 注释掉、将 `image` 改为 `<你的DockerHub用户名>/music-tag-editor:latest`，即可直接拉取预构建镜像，无需本地编译。
+### docker compose 构建方法
+
+本项目提供两种 Compose 配置，按需选择：
+
+| 方式 | 配置文件 | 说明 | 命令 |
+|------|----------|------|------|
+| 拉取镜像（默认） | `docker-compose.yml` | 使用 Docker Hub 预构建镜像，最快 | `docker compose up -d` |
+| 本地构建 | 上面文件 + `docker-compose.build.yml` | 用当前源码本地编译，离线可用 | `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build` |
+
+本地构建生成的镜像名为 `music-tag-editor:local`，不会覆盖 Docker Hub 镜像。修改源码后想立即生效，用第二条命令重建即可：
+
+```bash
+# 首次或源码变更后本地构建并启动
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+
+# 仅重新构建镜像（不重启容器）
+docker compose -f docker-compose.yml -f docker-compose.build.yml build
+
+# 查看构建日志
+docker compose -f docker-compose.yml -f docker-compose.build.yml logs -f
+```
+
+> 提示：`docker compose up -d --build`（只用主文件）不会构建，因为主文件已移除 `build` 段。本地构建务必带上 `-f docker-compose.build.yml` 覆盖文件。
 
 ### 发布到 Docker Hub（维护者）
 
@@ -136,7 +171,7 @@ docker buildx inspect --bootstrap
 # 构建并推送（先 docker login）
 docker login
 docker buildx build --platform linux/amd64,linux/arm64 \
-  -t <你的DockerHub用户名>/music-tag-editor:latest --push .
+  -t dh1510/music-tag-editor:latest --push .
 
 # 只想在本地看结果（不推送）可改用 --load，但 --load 一次仅支持单一架构
 docker buildx build --platform linux/amd64 -t music-tag-editor:local --load .
@@ -145,7 +180,7 @@ docker buildx build --platform linux/amd64 -t music-tag-editor:local --load .
 验证镜像架构：
 
 ```bash
-docker buildx imagetools inspect <你的DockerHub用户名>/music-tag-editor:latest
+docker buildx imagetools inspect dh1510/music-tag-editor:latest
 ```
 
 ## 使用指南
@@ -203,7 +238,10 @@ music-tag-editor/
 │   │   └── manager.py       # 并发调度、去重、兜底补全
 │   └── static/              # 原生 JS 前端（无构建步骤）
 ├── Dockerfile
-├── docker-compose.yml
+├── docker-compose.yml            # 默认：拉取 Docker Hub 预构建镜像
+├── docker-compose.build.yml      # 覆盖：本地源码构建
+├── .github/workflows/
+│   └── docker-publish.yml        # CI：amd64 + arm64 自动构建推送
 └── requirements.txt
 ```
 

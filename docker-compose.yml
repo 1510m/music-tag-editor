@@ -1,7 +1,8 @@
 services:
   music-tag-editor:
-    build: .
-    image: music-tag-editor:latest
+    # 默认使用 Docker Hub 预构建镜像（支持 amd64 / arm64），开箱即用无需本地编译。
+    # 如需本地构建，请用: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+    image: dh1510/music-tag-editor:latest
     container_name: music-tag-editor
     restart: unless-stopped
     ports:
