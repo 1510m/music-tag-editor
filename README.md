@@ -64,6 +64,38 @@ volumes:
   - ./config:/config
 ```
 
+完整的 `docker-compose.yml` 示例（项目已提供，默认拉取预构建镜像）：
+
+```yaml
+services:
+  music-tag-editor:
+    image: dh1510/music-tag-editor:latest   # 支持 amd64 / arm64
+    container_name: music-tag-editor
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      - ${MUSIC_PATH:-./music}:/music       # 音乐库
+      - ./config:/config                    # 用户与设置持久化
+    environment:
+      - MUSIC_ROOT=/music
+      - CONFIG_DIR=/config
+      - TZ=Asia/Shanghai
+      - PUID=${PUID:-0}                     # 宿主机 UID，避免挂载权限问题
+      - PGID=${PGID:-0}
+      - SCRAPER_SOURCES=netease,qq,kugou,kuwo
+      - ADMIN_USER=${ADMIN_USER:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-change-me-123456}   # 务必修改
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+```
+
+把上面内容保存为 `docker-compose.yml`，与 `.env` 放在同一目录，执行 `docker compose up -d` 即可。
+
 ### 环境变量
 
 | 变量 | 默认值 | 说明 |
@@ -143,22 +175,6 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml logs -f
 ```
 
 > 提示：`docker compose up -d --build`（只用主文件）不会构建，因为主文件已移除 `build` 段。本地构建务必带上 `-f docker-compose.build.yml` 覆盖文件。
-
-### 发布到 Docker Hub（维护者）
-
-1. 在 Docker Hub 创建一个仓库，例如 `music-tag-editor`
-2. 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加两个 Secret：
-   - `DOCKERHUB_USERNAME`：Docker Hub 用户名
-   - `DOCKERHUB_TOKEN`：Docker Hub 访问令牌（**不是登录密码**，在 Account Settings → Security → Access Tokens 生成，需 Read/Write 权限）
-3. 推送代码到 `main` 即可自动构建推送；打标签会额外生成版本标签：
-
-```bash
-git tag v1.2.2 && git push origin v1.2.2
-```
-
-生成的标签包括 `latest`、`1.2.2`、`1.2` 和 commit SHA。
-
-Pull Request 只会构建验证，不会推送镜像。构建日志与产物架构可在仓库 **Actions** 页查看。
 
 ### 本地手动构建多架构镜像
 
