@@ -254,8 +254,9 @@ class SettingsRequest(BaseModel):
 
 
 @app.post("/api/settings")
-async def update_settings(req: SettingsRequest):
-    """保存用户设置；刮削源用环境变量白名单校验，至少保留一个"""
+async def update_settings(req: SettingsRequest, request: Request):
+    """保存用户设置；刮削源仅管理员可改，用环境变量白名单校验，至少保留一个"""
+    admin_user(request)
     data: dict[str, Any] = {}
     if req.sources is not None:
         valid = [s for s in req.sources if s in SCRAPER_SOURCES]
@@ -574,7 +575,9 @@ async def repair(req: RepairRequest):
 
 
 @app.post("/api/organize")
-async def organize(req: OrganizeRequest):
+async def organize(req: OrganizeRequest, request: Request):
+    """整理归档会移动/重命名文件，仅管理员可用"""
+    admin_user(request)
     results = []
     for rel in req.files:
         try:

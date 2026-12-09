@@ -23,6 +23,9 @@
   };
   let repairRunning = false; // 修复进行中禁止关闭弹窗，避免进度更新访问已移除的 DOM
 
+  // 当前登录账号是否为管理员（普通用户不能整理归档、不能修改刮削源）
+  const isAdmin = () => !!state.user && state.user.role === 'admin';
+
   /* ---------- 通用工具 ---------- */
   async function api(url, options = {}) {
     const opts = { ...options };
@@ -286,6 +289,8 @@
       $('#userChip').textContent = me.username;
       $('#userChip').title = tr('点击修改密码', 'Click to change password');
       $('#userBtn').hidden = me.role !== 'admin';
+      // 整理归档仅管理员可用，普通用户禁用并给出提示
+      $('#organizeBtn').title = isAdmin() ? '' : tr('需要管理员权限', 'Admin permission required');
     } catch (e) {
       return;
     }
@@ -518,7 +523,9 @@
   function updateSelectionStats() {
     $('#statSelected').textContent = state.selected.size;
     const disabled = state.selected.size === 0;
-    ['#batchEditBtn', '#repairBtn', '#organizeBtn'].forEach(s => $(s).disabled = disabled);
+    $('#batchEditBtn').disabled = disabled;
+    $('#repairBtn').disabled = disabled;
+    $('#organizeBtn').disabled = disabled || !isAdmin();
     // 全选状态只反映当前筛选后可见的文件（复用缓存，避免重复排序）
     const visible = visibleFiles();
     const visibleSelected = visible.filter(f => state.selected.has(f.path)).length;
@@ -1123,6 +1130,7 @@
   }
 
   $('#organizeBtn').onclick = () => {
+    if (!isAdmin()) { toast(tr('整理归档需要管理员权限', 'Organizing requires admin permission'), 'error'); return; }
     const body = `
       <div class="hint" style="margin-bottom:12px">${tr('按标签将文件移动到规范目录。支持变量：', 'Move files into a tidy directory structure by tags. Variables: ')}<code>{artist}</code> <code>{albumartist}</code> <code>{album}</code> <code>{title}</code> <code>{track:02d}</code> <code>{year}</code> <code>{genre}</code></div>
       <label class="field full"><span>${tr('目录结构模板', 'Directory template')}</span><input id="organizePattern" value="{artist}/{album}/{track:02d} - {title}" /></label>
@@ -1269,6 +1277,14 @@
     const c = state.config || {};
     const available = c.available_sources || c.sources || [];
     const active = state.activeSources.length ? state.activeSources : available;
+    const admin = isAdmin();
+    const sourcesBlock = admin
+      ? `<div class="check-grid">${available.map(s => `
+          <label class="check-item"><input type="checkbox" class="src-check" value="${esc(s)}" ${active.includes(s) ? 'checked' : ''} /> ${sourceName(s)}</label>`).join('')}</div>
+        <div class="hint" style="margin-top:8px">${tr('刮削与智能修复将只使用勾选的数据源，至少保留一个。', 'Scraping and smart repair use only the selected sources; keep at least one.')}</div>`
+      : `<div class="check-grid">${available.map(s => `
+          <label class="check-item"><input type="checkbox" disabled ${active.includes(s) ? 'checked' : ''} /> ${sourceName(s)}</label>`).join('')}</div>
+        <div class="hint" style="margin-top:8px">${tr('刮削源为全局设置，仅管理员可修改。', 'Scraper sources are global settings; only administrators can change them.')}</div>`;
     openModal(tr('设置', 'Settings'), tr('自定义应用行为', 'Customize application behavior'), `
       <div class="form-section">
         <h3>${tr('界面语言', 'Interface Language')}</h3>
@@ -1281,18 +1297,14 @@
       </div>
       <div class="form-section">
         <h3>${tr('刮削数据源', 'Scraper Sources')}</h3>
-        <div class="check-grid">${available.map(s => `
-          <label class="check-item"><input type="checkbox" class="src-check" value="${esc(s)}" ${active.includes(s) ? 'checked' : ''} /> ${sourceName(s)}</label>`).join('')}</div>
-        <div class="hint" style="margin-top:8px">${tr('刮削与智能修复将只使用勾选的数据源，至少保留一个。', 'Scraping and smart repair use only the selected sources; keep at least one.')}</div>
-      </div>
-      <div class="form-section"><h3>${tr('服务配置', 'Server Config')}</h3>
-        <div class="meta-info" style="grid-template-columns:1fr">
-          <span>${tr('音乐库根目录', 'Music library root')} <b>${esc(c.music_root || '—')}</b></span>
-        </div>
+        ${sourcesBlock}
       </div>`,
-      `<button class="btn" id="modalCancel">${tr('取消', 'Cancel')}</button><button class="btn btn-primary" id="settingsSave">${tr('保存', 'Save')}</button>`);
+      admin
+        ? `<button class="btn" id="modalCancel">${tr('取消', 'Cancel')}</button><button class="btn btn-primary" id="settingsSave">${tr('保存', 'Save')}</button>`
+        : `<button class="btn btn-primary" id="modalCancel">${tr('关闭', 'Close')}</button>`);
     $('#modalCancel').onclick = closeModal;
     $('#uiLangSelect').onchange = (e) => { applyLang(e.target.value); openSettings(); };
+    if (!admin) return;
     $('#settingsSave').onclick = async () => {
       const btn = $('#settingsSave');
       const selected = $$('.src-check:checked').map(el => el.value);
