@@ -38,7 +38,7 @@ cd music-tag-editor
 cp .env.example .env
 # 编辑 .env，把 ADMIN_PASSWORD 改成你自己的强密码
 
-# 3. 启动（默认拉取 Docker Hub 预构建镜像，无需本地编译）
+# 3. 启动（自动拉取预构建镜像，无需本地编译）
 docker compose up -d
 
 # 4. 打开浏览器并登录
