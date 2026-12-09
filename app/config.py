@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 
 # 应用版本号：每次功能修改后递增（此处为唯一来源，其它模块与部署文件引用/同步）
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 
 # 容器内默认挂载点；本地开发时若不存在则回退到项目下的 music 目录
 _default_root = Path(os.getenv("MUSIC_ROOT", "/music"))

@@ -91,6 +91,63 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 > 项目内 `music/` 目录附带了 8 个不同格式的示例音频（无声正弦波），可直接用于体验界面功能。
 
+## Docker Hub 镜像
+
+项目已配置 GitHub Actions，push 到 `main` 或打 `v*` 标签时会自动构建 **amd64 + arm64 双架构**镜像并推送到 Docker Hub。
+
+### 使用已发布的镜像
+
+```bash
+docker run -d --name music-tag-editor \
+  -p 8000:8000 \
+  -v /path/to/your/music:/music \
+  -v ./config:/config \
+  -e ADMIN_USER=admin \
+  -e ADMIN_PASSWORD=你的强密码 \
+  <你的DockerHub用户名>/music-tag-editor:latest
+```
+
+或在 `docker-compose.yml` 中把 `build: .` 注释掉、将 `image` 改为 `<你的DockerHub用户名>/music-tag-editor:latest`，即可直接拉取预构建镜像，无需本地编译。
+
+### 发布到 Docker Hub（维护者）
+
+1. 在 Docker Hub 创建一个仓库，例如 `music-tag-editor`
+2. 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 添加两个 Secret：
+   - `DOCKERHUB_USERNAME`：Docker Hub 用户名
+   - `DOCKERHUB_TOKEN`：Docker Hub 访问令牌（**不是登录密码**，在 Account Settings → Security → Access Tokens 生成，需 Read/Write 权限）
+3. 推送代码到 `main` 即可自动构建推送；打标签会额外生成版本标签：
+
+```bash
+git tag v1.2.2 && git push origin v1.2.2
+```
+
+生成的标签包括 `latest`、`1.2.2`、`1.2` 和 commit SHA。
+
+Pull Request 只会构建验证，不会推送镜像。构建日志与产物架构可在仓库 **Actions** 页查看。
+
+### 本地手动构建多架构镜像
+
+```bash
+# 一次性注册 QEMU（arm64 模拟）并创建 builder
+docker run --privileged --rm tonistiigi/binfmt --install arm64
+docker buildx create --name multiarch --driver docker-container --use
+docker buildx inspect --bootstrap
+
+# 构建并推送（先 docker login）
+docker login
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t <你的DockerHub用户名>/music-tag-editor:latest --push .
+
+# 只想在本地看结果（不推送）可改用 --load，但 --load 一次仅支持单一架构
+docker buildx build --platform linux/amd64 -t music-tag-editor:local --load .
+```
+
+验证镜像架构：
+
+```bash
+docker buildx imagetools inspect <你的DockerHub用户名>/music-tag-editor:latest
+```
+
 ## 使用指南
 
 1. **浏览音乐库** — 左侧目录树点击文件夹，中间列表显示该目录下的音频文件
@@ -154,7 +211,7 @@ music-tag-editor/
 
 - 所有文件路径均限制在音乐库根目录内，防止目录穿越
 - 标签写入直接作用于原始文件，建议先备份重要曲库
-- 应用无内置鉴权，请勿直接暴露到公网；如需外网访问请前置反向代理并配置认证
+- 应用内置账号登录（PBKDF2 加盐哈希）；首次启动务必修改默认管理员密码，外网访问仍建议前置反向代理与 HTTPS
 
 ## 许可证
 
