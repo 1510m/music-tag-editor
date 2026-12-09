@@ -1,0 +1,35 @@
+services:
+  music-tag-editor:
+    build: .
+    image: music-tag-editor:latest
+    container_name: music-tag-editor
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount your music library here. Set MUSIC_PATH in .env; defaults to ./music
+      - ${MUSIC_PATH:-./music}:/music
+      # Persist configuration
+      - ./config:/config
+    environment:
+      - MUSIC_ROOT=/music
+      - CONFIG_DIR=/config
+      - TZ=Asia/Shanghai
+      # Run as a specific host user to avoid permission issues on mounted files.
+      # Set these to your host UID/GID (`id -u` / `id -g`). Defaults to root (0).
+      - PUID=${PUID:-0}
+      - PGID=${PGID:-0}
+      # Optional: enable/disable metadata sources (comma separated)
+      - SCRAPER_SOURCES=netease,qq,kugou,kuwo
+      # Initial admin account (only used on first start; change the password after login)
+      - ADMIN_USER=${ADMIN_USER:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-change-me-123456}
+      # Optional: proxy for accessing Chinese music services (http://host:port)
+      # - HTTP_PROXY=
+      # - HTTPS_PROXY=
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

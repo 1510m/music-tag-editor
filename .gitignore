@@ -1,0 +1,30 @@
+# 本地环境变量（含管理员密码、音乐库路径，切勿提交）
+.env
+.env.*
+!.env.example
+
+# 运行时生成的用户与配置（含密码哈希、刮削源勾选）
+config/users.json
+config/settings.json
+
+# 音乐库内容（仅保留目录占位）
+music/*
+!music/.gitkeep
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 系统与编辑器
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# 测试与临时产物
+.coverage
+htmlcov/
+dist/
+build/

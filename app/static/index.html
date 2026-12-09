@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Music Tag Editor</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app" id="app">
+    <!-- 顶栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <strong>Music Tag Editor</strong>
+          <span data-i18n="subtitle">自托管音乐元数据工作台</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="source-status" id="sourceStatus" data-i18n-title="scraperStatus" title="元数据刮削源状态">
+          <span class="pulse"></span><span id="sourceText" data-i18n="detecting">正在检测数据源…</span>
+        </div>
+        <div class="user-tools" id="userTools" hidden>
+          <span class="user-chip" id="userChip" title=""></span>
+          <button class="icon-btn" id="userBtn" data-i18n-title="userManagement" title="用户管理" hidden>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>
+          </button>
+          <button class="icon-btn" id="logoutBtn" data-i18n-title="logout" title="退出登录">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></svg>
+          </button>
+        </div>
+        <button class="icon-btn" id="themeBtn" data-i18n-title="toggleTheme" title="切换主题">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+        </button>
+        <button class="icon-btn" id="aboutBtn" data-i18n-title="about" title="关于">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+        </button>
+        <button class="icon-btn" id="settingsBtn" data-i18n-title="settings" title="设置">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <!-- 左侧目录浏览器 -->
+      <aside class="sidebar" id="sidebar">
+        <div class="panel-head">
+          <span data-i18n="library">音乐库</span>
+          <button class="mini-btn" id="refreshDirBtn" data-i18n-title="refresh" title="刷新">↻</button>
+        </div>
+        <div class="breadcrumb" id="breadcrumb"></div>
+        <div class="dir-list" id="dirList">
+          <div class="loading" data-i18n="loading">加载中…</div>
+        </div>
+        <div class="sidebar-foot">
+          <div class="stat-row"><span data-i18n="audioFiles">音频文件</span><strong id="statFiles">0</strong></div>
+          <div class="stat-row"><span data-i18n="selected">已选</span><strong id="statSelected">0</strong></div>
+        </div>
+      </aside>
+
+      <!-- 中间文件列表 -->
+      <main class="main">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <label class="checkbox"><input type="checkbox" id="selectAll" /><span></span></label>
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+              <input type="text" id="filterInput" data-i18n-ph="searchPlaceholder" placeholder="筛选标题、艺术家、专辑…" />
+            </div>
+            <div class="filter-wrap">
+              <button class="btn btn-sm" id="filterToggleBtn">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M7 12h10M10 18h4"/></svg>
+                <span data-i18n="filterBtn">筛选</span><span class="filter-count" id="filterCount" hidden>0</span>
+              </button>
+              <div class="filter-popover" id="filterPopover" hidden>
+                <div class="filter-popover-head"><strong data-i18n="advancedFilter">高级筛选</strong><button class="mini-btn" id="filterResetBtn" data-i18n="reset">重置</button></div>
+                <label class="field"><span data-i18n="artist">艺术家</span>
+                  <select id="filterArtist"><option value="__none__" data-i18n="none">无</option><option value="" data-i18n="allArtists">全部艺术家</option></select>
+                </label>
+                <label class="field"><span data-i18n="album">专辑</span>
+                  <select id="filterAlbum"><option value="__none__" data-i18n="none">无</option><option value="" data-i18n="allAlbums">全部专辑</option></select>
+                </label>
+                <label class="field"><span data-i18n="cover">封面</span>
+                  <select id="filterCover">
+                    <option value="" data-i18n="all">全部</option>
+                    <option value="yes" data-i18n="withCover">有封面</option>
+                    <option value="no" data-i18n="noCover">无封面</option>
+                  </select>
+                </label>
+                <label class="field"><span data-i18n="lyrics">歌词</span>
+                  <select id="filterLyrics">
+                    <option value="" data-i18n="all">全部</option>
+                    <option value="yes" data-i18n="withLyrics">有歌词</option>
+                    <option value="no" data-i18n="noLyrics">无歌词</option>
+                  </select>
+                </label>
+                <div class="filter-popover-foot"><span id="filterResultCount">—</span><button class="btn btn-sm btn-primary" id="filterCloseBtn" data-i18n="done">完成</button></div>
+              </div>
+            </div>
+          </div>
+          <div class="toolbar-right">
+            <button class="btn btn-sm" id="batchEditBtn" data-i18n="batchEdit" disabled>批量编辑</button>
+            <button class="btn btn-sm" id="repairBtn" data-i18n="smartRepair" disabled>智能修复</button>
+            <button class="btn btn-sm" id="organizeBtn" data-i18n="organize" disabled>整理归档</button>
+            <button class="btn btn-sm btn-primary" id="scrapeBtn" data-i18n="scrapeLibrary">刮削曲库</button>
+          </div>
+        </div>
+        <div class="list-head">
+          <span class="col-check"></span>
+          <span class="col-cover"></span>
+          <span class="col-title sortable" data-sort="name" data-i18n-title="sortByName" title="按文件名排序"><span data-i18n="colTitle">标题 / 文件</span><i class="sort-ind"></i></span>
+          <span class="col-artist sortable" data-sort="artist" data-i18n-title="sortByArtist" title="按艺术家排序"><span data-i18n="artist">艺术家</span><i class="sort-ind"></i></span>
+          <span class="col-album sortable" data-sort="album" data-i18n-title="sortByAlbum" title="按专辑排序"><span data-i18n="album">专辑</span><i class="sort-ind"></i></span>
+          <span class="col-format" data-i18n="format">格式</span>
+          <span class="col-status" data-i18n="tags">标签</span>
+          <span class="col-duration" data-i18n="duration">时长</span>
+        </div>
+        <div class="file-list" id="fileList">
+          <div class="empty-state">
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            </div>
+            <h3 data-i18n="emptyStart">选择左侧目录开始</h3>
+            <p data-i18n="emptyHint">浏览音乐库中的文件夹，点击文件行在右侧查看标签，点击歌曲名称打开详情</p>
+          </div>
+        </div>
+      </main>
+
+      <!-- 右侧标签编辑器 -->
+      <aside class="editor" id="editor">
+        <div class="editor-empty" id="editorEmpty">
+          <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          <p data-i18n="selectTrack">选择一首歌曲以编辑标签</p>
+        </div>
+        <div class="editor-body" id="editorBody" hidden>
+          <div class="editor-head">
+            <div>
+              <div class="editor-title" id="editorTitle">—</div>
+              <div class="editor-sub" id="editorSub">—</div>
+            </div>
+            <button class="icon-btn" id="closeEditorBtn" data-i18n-title="close" title="关闭">×</button>
+          </div>
+
+          <div class="cover-block">
+            <div class="cover-frame" id="coverFrame">
+              <div class="cover-placeholder" data-i18n="noCover">无封面</div>
+            </div>
+            <div class="cover-actions">
+              <label class="btn btn-xs"><span data-i18n="replaceCover">更换封面</span><input type="file" id="coverFileInput" accept="image/*" hidden /></label>
+              <button class="btn btn-xs" id="coverUrlBtn" data-i18n="fromUrl">从链接获取</button>
+              <button class="btn btn-xs btn-danger" id="removeCoverBtn" data-i18n="remove">移除</button>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <label class="field full"><span data-i18n-field="title">标题</span><input id="f_title" /></label>
+            <label class="field"><span data-i18n-field="artist">艺术家</span><input id="f_artist" /></label>
+            <label class="field"><span data-i18n-field="albumartist">专辑艺术家</span><input id="f_albumartist" /></label>
+            <label class="field full"><span data-i18n-field="album">专辑</span><input id="f_album" /></label>
+          </div>
+
+          <details class="more-fields" id="moreFields">
+            <summary>
+              <span data-i18n="moreOptions">更多</span>
+              <svg class="more-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+            </summary>
+            <div class="form-grid">
+              <label class="field"><span data-i18n-field="date">年份</span><input id="f_date" placeholder="2024" /></label>
+              <label class="field"><span data-i18n-field="genre">流派</span><input id="f_genre" /></label>
+              <label class="field"><span data-i18n-field="tracknumber">曲目号</span><input id="f_tracknumber" type="number" min="0" /></label>
+              <label class="field"><span data-i18n-field="tracktotal">曲目总数</span><input id="f_tracktotal" type="number" min="0" /></label>
+              <label class="field"><span data-i18n-field="discnumber">碟号</span><input id="f_discnumber" type="number" min="0" /></label>
+              <label class="field"><span data-i18n-field="disctotal">碟总数</span><input id="f_disctotal" type="number" min="0" /></label>
+              <label class="field full"><span data-i18n-field="composer">作曲</span><input id="f_composer" /></label>
+              <label class="field full"><span data-i18n-field="comment">评论</span><input id="f_comment" /></label>
+            </div>
+          </details>
+
+          <label class="field full lyrics-field">
+            <span data-i18n-field="lyrics">歌词
+              <span class="lyrics-tools">
+                <button type="button" class="link-btn" id="fetchLyricsBtn" data-i18n="fetchLyrics">刮削歌词</button>
+              </span>
+            </span>
+            <textarea id="f_lyrics" rows="4" data-i18n-ph="lyricsPlaceholder" placeholder="支持 LRC 时间轴歌词…"></textarea>
+          </label>
+
+          <div class="meta-info" id="metaInfo"></div>
+        </div>
+
+        <div class="editor-actions" id="editorActions" hidden>
+          <button class="btn btn-primary" id="saveTagsBtn" data-i18n="saveTags">保存标签</button>
+          <button class="btn" id="autoMatchBtn" data-i18n="autoMatch">自动匹配</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <div id="modalRoot"></div>
+  <div id="toastRoot"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
