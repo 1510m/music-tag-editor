@@ -1323,13 +1323,11 @@
       <div class="form-section"><h3>${tr('版本信息', 'Version')}</h3>
         <div class="meta-info" style="grid-template-columns:1fr">
           <span>${tr('服务版本', 'Version')} <b>v${esc(c.version || '—')}</b></span>
-          <span>${tr('音乐库根目录', 'Music library root')} <b>${esc(c.music_root || '—')}</b></span>
         </div>
       </div>
       <div class="form-section"><h3>${tr('支持的音频格式', 'Supported Formats')} <span class="about-count">${(c.supported_formats || []).length}</span></h3>
         <div>${(c.supported_formats || []).map(f => `<span class="file-pill">.${esc(f)}</span>`).join('')}</div>
-      </div>
-      <div class="hint">${tr('将音乐目录挂载到容器的', 'Mount your music directory to')} <code>/music</code>${tr('，修改 ', ', edit ')}<code>docker-compose.yml</code>${tr(' 中的卷映射后重启容器即可生效。', ' volume mapping and restart the container.')}</div>`,
+      </div>`,
       `<button class="btn btn-primary" id="modalCancel">${tr('知道了', 'Got it')}</button>`);
     $('#modalCancel').onclick = closeModal;
   }
