@@ -3,6 +3,9 @@
 .env.*
 !.env.example
 
+# 本地开发覆盖（仅本机使用本地构建镜像，不提交）
+docker-compose.override.yml
+
 # 运行时生成的用户与配置（含密码哈希、刮削源勾选）
 config/users.json
 config/settings.json
