@@ -26,6 +26,9 @@ from mutagen.apev2 import APEv2, APEValue, BINARY, TEXT
 
 logger = logging.getLogger(__name__)
 
+# 扫描列表时代表“存在封面”的哨兵值，避免读取整张图片
+_COVER_SENTINEL = b"\x01"
+
 # 支持的音频扩展名（全小写）
 SUPPORTED_EXTENSIONS = {
     ".mp3", ".flac", ".ape", ".wav", ".wave", ".aiff", ".aif", ".aifc",
@@ -152,7 +155,9 @@ class AudioMetadata:
         return "unknown"
 
     # ---------- 读取 ----------
-    def read(self) -> dict[str, Any]:
+    def read(self, include_cover: bool = True) -> dict[str, Any]:
+        # 扫描列表时无需封面二进制，只保留“是否存在”的哨兵值，可显著加速大目录
+        self._include_cover = include_cover
         result: dict[str, Any] = {field: "" for field in TEXT_FIELDS}
         result["cover"] = None
         result["cover_mime"] = None
@@ -227,8 +232,12 @@ class AudioMetadata:
         # 封面
         for frame in tags.values():
             if isinstance(frame, APIC):
-                out["cover"] = bytes(frame.data)
-                out["cover_mime"] = frame.mime
+                if getattr(self, "_include_cover", True):
+                    out["cover"] = bytes(frame.data)
+                    out["cover_mime"] = frame.mime
+                else:
+                    out["cover"] = _COVER_SENTINEL
+                    out["cover_mime"] = frame.mime
                 break
 
     def _read_vorbis(self, out: dict) -> None:
@@ -250,15 +259,18 @@ class AudioMetadata:
         if isinstance(self.audio, FLAC):
             if self.audio.pictures:
                 pic = self.audio.pictures[0]
-                out["cover"] = bytes(pic.data)
+                out["cover"] = bytes(pic.data) if getattr(self, "_include_cover", True) else _COVER_SENTINEL
                 out["cover_mime"] = pic.mime
         else:
             pics = tags.get("metadata_block_picture")
             if pics:
                 try:
-                    pic = Picture(base64.b64decode(_first(pics)))
-                    out["cover"] = bytes(pic.data)
-                    out["cover_mime"] = pic.mime
+                    if getattr(self, "_include_cover", True):
+                        pic = Picture(base64.b64decode(_first(pics)))
+                        out["cover"] = bytes(pic.data)
+                        out["cover_mime"] = pic.mime
+                    else:
+                        out["cover"] = _COVER_SENTINEL
                 except Exception as exc:
                     logger.debug("解析 OGG 封面失败: %s", exc)
 
@@ -286,7 +298,7 @@ class AudioMetadata:
                 pass
         cover = tags.get("covr")
         if cover:
-            out["cover"] = bytes(cover[0])
+            out["cover"] = bytes(cover[0]) if getattr(self, "_include_cover", True) else _COVER_SENTINEL
             out["cover_mime"] = "image/jpeg" if cover[0].imageformat == MP4Cover.FORMAT_JPEG else "image/png"
 
     def _read_ape(self, out: dict) -> None:
@@ -309,8 +321,8 @@ class AudioMetadata:
                     if isinstance(raw, bytes):
                         nul = raw.find(b"\x00")
                         if nul >= 0:
-                            raw = raw[nul + 1:]
-                            out["cover"] = raw
+                            raw = raw[nul + 1:] if getattr(self, "_include_cover", True) else b""
+                            out["cover"] = raw or _COVER_SENTINEL
                             out["cover_mime"] = "image/jpeg" if raw[:2] == b"\xff\xd8" else "image/png"
                     break
             except Exception:
@@ -339,7 +351,7 @@ class AudioMetadata:
                 mime = data[pos:pos + mlen].decode("utf-8", "replace"); pos += mlen
                 dlen = struct.unpack_from("<I", data, pos)[0]; pos += 4
                 pos += dlen
-                out["cover"] = bytes(data[pos:pos + size])
+                out["cover"] = bytes(data[pos:pos + size]) if getattr(self, "_include_cover", True) else _COVER_SENTINEL
                 out["cover_mime"] = mime
         except Exception as exc:
             logger.debug("解析 WMA 封面失败: %s", exc)
@@ -563,9 +575,9 @@ class AudioMetadata:
         return "image/jpeg"
 
 
-def read_tags(path: str | Path) -> dict[str, Any]:
-    """读取音频标签的便捷函数"""
-    return AudioMetadata(path).read()
+def read_tags(path: str | Path, include_cover: bool = True) -> dict[str, Any]:
+    """读取音频标签的便捷函数；include_cover=False 时只判断封面是否存在"""
+    return AudioMetadata(path).read(include_cover=include_cover)
 
 
 def write_tags(path: str | Path, tags: dict[str, Any],

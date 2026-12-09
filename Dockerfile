@@ -2,7 +2,7 @@ FROM python:3.12-slim
 
 LABEL org.opencontainers.image.title="Music Tag Editor" \
       org.opencontainers.image.description="Self-hosted Docker music tag editor with multi-source metadata scraping" \
-      org.opencontainers.image.version="1.2.5"
+      org.opencontainers.image.version="1.2.6"
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

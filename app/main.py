@@ -6,6 +6,7 @@ import asyncio
 import base64
 import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -320,6 +321,7 @@ async def update_tags(req: TagWriteRequest):
         updated = write_tags(
             target, req.tags, cover=cover, remove_cover=req.remove_cover
         )
+        scanner.invalidate_cache(target)
         result = dict(updated)
         result["cover"] = bool(result.get("cover"))
         return result
@@ -352,10 +354,17 @@ async def batch_update_tags(req: BatchTagRequest):
             else:
                 payload = req.tags
             tags = write_tags(target, payload, cover=cover, remove_cover=req.remove_cover)
+            scanner.invalidate_cache(target)
             updated.append({"path": rel, "title": tags.get("title"), "artist": tags.get("artist")})
         except Exception as exc:
             failed.append({"path": rel, "error": str(exc)})
     return {"updated": len(updated), "failed": failed, "files": updated}
+
+
+# 封面缓存：大目录列表会触发成百上千次请求，缓存可避免反复解析文件
+_COVER_CACHE: dict[str, tuple[float, bytes | None, str]] = {}
+_COVER_CACHE_LOCK = threading.Lock()
+_COVER_CACHE_MAX = 3000
 
 
 @app.get("/api/cover")
@@ -364,12 +373,34 @@ async def get_cover(path: str = Query(...)):
         target = scanner.resolve_path(path)
         if not target.is_file() or not is_supported(target):
             raise HTTPException(status_code=400, detail="不是支持的音频文件")
+        try:
+            mtime = target.stat().st_mtime
+        except OSError:
+            mtime = 0.0
+        key = str(target)
+        with _COVER_CACHE_LOCK:
+            hit = _COVER_CACHE.get(key)
+        if hit is not None and hit[0] == mtime:
+            if hit[1] is None:
+                return Response(status_code=404)
+            return Response(content=hit[1], media_type=hit[2],
+                            headers={"Cache-Control": "public, max-age=86400"})
+
         meta = AudioMetadata(target)
         cover = meta.get_cover()
         if not cover:
+            with _COVER_CACHE_LOCK:
+                if len(_COVER_CACHE) >= _COVER_CACHE_MAX:
+                    _COVER_CACHE.clear()
+                _COVER_CACHE[key] = (mtime, None, "")
             return Response(status_code=404)
         data, mime = cover
-        return Response(content=data, media_type=mime, headers={"Cache-Control": "no-cache"})
+        with _COVER_CACHE_LOCK:
+            if len(_COVER_CACHE) >= _COVER_CACHE_MAX:
+                _COVER_CACHE.clear()
+            _COVER_CACHE[key] = (mtime, data, mime)
+        return Response(content=data, media_type=mime,
+                        headers={"Cache-Control": "public, max-age=86400"})
     except HTTPException:
         raise
     except Exception as exc:
@@ -474,6 +505,7 @@ async def scrape_apply(req: ScrapeApplyRequest):
 
         if req.write:
             result = write_tags(target, payload, cover=cover)
+            scanner.invalidate_cache(target)
             output = dict(result)
             output["cover"] = bool(result.get("cover"))
         else:
@@ -528,6 +560,7 @@ async def repair(req: RepairRequest):
                 cover = await manager.fetch_cover(best)
             if req.write and (payload or cover):
                 write_tags(target, payload, cover=cover)
+                scanner.invalidate_cache(target)
                 item["status"] = "repaired"
                 item["filled"] = list(payload.keys()) + (["cover"] if cover else [])
             else:

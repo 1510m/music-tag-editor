@@ -451,9 +451,20 @@
     $('#filterResultCount').textContent = tr(`显示 ${total} / ${state.files.length} 首`, `Showing ${total} / ${state.files.length}`);
   }
 
+  // 缓存当前筛选+排序后的可见列表，避免每次勾选都重新排序 1300 条
+  function visibleFiles() {
+    if (!state._visible) state._visible = filterFiles();
+    return state._visible;
+  }
+
+  function invalidateVisible() {
+    state._visible = null;
+  }
+
   function renderFiles() {
     const list = $('#fileList');
     const files = filterFiles();
+    state._visible = files;
     $('#statFiles').textContent = state.files.length;
     updateSelectionStats();
     updateFilterUI(files.length);
@@ -481,32 +492,35 @@
         <span class="cell-muted">${fmtDuration(f.duration)}</span>
       </div>`).join('');
 
-    $$('.file-row', list).forEach(row => {
-      row.onclick = (e) => {
+    // 事件委托：整个列表只绑定一次，避免 1300 行各绑 2 个监听器
+    if (!list._delegated) {
+      list._delegated = true;
+      list.addEventListener('click', (e) => {
+        const row = e.target.closest('.file-row');
+        if (!row) return;
         if (e.target.classList.contains('row-check')) return;
         const path = row.dataset.path;
-        // 点击文件行任意位置（标题/文件区域、封面、艺术家等）默认在右侧显示标签详情
         selectFile(path);
-        // 仅点击歌曲名称文字时，额外打开歌曲详情弹窗
-        if (e.target.closest('.song-name')) {
-          openDetailModal(path);
-        }
-      };
-      $('.row-check', row).onchange = (e) => {
+        if (e.target.closest('.song-name')) openDetailModal(path);
+      });
+      list.addEventListener('change', (e) => {
+        if (!e.target.classList.contains('row-check')) return;
+        const row = e.target.closest('.file-row');
+        if (!row) return;
         if (e.target.checked) state.selected.add(row.dataset.path);
         else state.selected.delete(row.dataset.path);
         row.classList.toggle('selected', e.target.checked);
         updateSelectionStats();
-      };
-    });
+      });
+    }
   }
 
   function updateSelectionStats() {
     $('#statSelected').textContent = state.selected.size;
     const disabled = state.selected.size === 0;
     ['#batchEditBtn', '#repairBtn', '#organizeBtn'].forEach(s => $(s).disabled = disabled);
-    // 全选状态只反映当前筛选后可见的文件
-    const visible = filterFiles();
+    // 全选状态只反映当前筛选后可见的文件（复用缓存，避免重复排序）
+    const visible = visibleFiles();
     const visibleSelected = visible.filter(f => state.selected.has(f.path)).length;
     const box = $('#selectAll');
     box.checked = visible.length > 0 && visibleSelected === visible.length;
@@ -996,7 +1010,6 @@
           <span>${tr('已处理', 'Processed')} <b id="repairDone">0</b></span>
           <span class="fixed">${tr('已修复', 'Repaired')} <b id="repairFixed">0</b></span>
         </div>
-        <div class="repair-log" id="repairLog"></div>
       </div>`;
     openModal(tr('智能修复元数据', 'Smart Repair'), tr('多渠道兜底补全缺失标签', 'Fill missing tags with multi-source fallback'), body,
       `<button class="btn" id="modalCancel">${tr('取消', 'Cancel')}</button><button class="btn btn-primary" id="repairOk">${tr('开始修复', 'Start Repair')}</button>`);
@@ -1035,35 +1048,20 @@
       };
       paint();
 
-      const statusLabel = {
-        repaired: tr('已修复', 'Repaired'), complete: tr('无需修复', 'Complete'),
-        no_match: tr('未匹配', 'No match'), preview: tr('无新增', 'No changes'), error: tr('失败', 'Failed'),
-      };
-      const statusClass = { repaired: 'ok', no_match: 'warn', error: 'err' };
-
-      // 逐文件处理：后端本身串行刮削，逐文件调用可在每首完成后即时刷新进度
+      // 逐文件处理：后端逐首刮削，完成后仅刷新进度统计（不再逐条输出文件日志）
       for (const file of files) {
-        let status = 'error', filled = [];
+        let status = 'error';
         try {
           const r = await api('/api/repair', {
             method: 'POST',
             body: { files: [file], fields: selectedFields, write: true, sources: state.activeSources },
           });
           const item = r.results && r.results[0];
-          if (item) { status = item.status || 'error'; filled = item.filled || []; }
+          if (item) status = item.status || 'error';
         } catch (e) { status = 'error'; }
         done++;
         if (status === 'repaired') fixed++;
         paint();
-        const log = $('#repairLog');
-        if (log) {
-          const name = file.split('/').pop();
-          const line = document.createElement('div');
-          line.className = 'repair-log-item ' + (statusClass[status] || '');
-          line.innerHTML = `<span class="repair-log-name">${esc(name)}</span><span class="repair-log-status">${statusLabel[status] || status}${filled.length ? ' · ' + esc(filled.join('/')) : ''}</span>`;
-          log.appendChild(line);
-          log.scrollTop = log.scrollHeight;
-        }
       }
 
       // 完成态

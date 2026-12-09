@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +15,39 @@ from .config import MUSIC_ROOT
 from .metadata import is_supported, read_tags
 
 logger = logging.getLogger(__name__)
+
+# 并行读取标签的线程数：标签读取是 I/O + 少量 CPU，适度并发收益明显
+_SCAN_WORKERS = max(4, min(16, (os.cpu_count() or 4) * 2))
+
+# 标签缓存：{(绝对路径): (mtime_ns, size, entry)}，避免重复进入目录时重新解析
+_TAG_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
+_TAG_CACHE_LOCK = threading.Lock()
+_TAG_CACHE_MAX = 50000
+
+
+def _cache_get(path: Path, mtime_ns: int, size: int) -> dict[str, Any] | None:
+    with _TAG_CACHE_LOCK:
+        hit = _TAG_CACHE.get(str(path))
+    if hit and hit[0] == mtime_ns and hit[1] == size:
+        return dict(hit[2])
+    return None
+
+
+def _cache_put(path: Path, mtime_ns: int, size: int, entry: dict[str, Any]) -> None:
+    with _TAG_CACHE_LOCK:
+        if len(_TAG_CACHE) >= _TAG_CACHE_MAX:
+            # 简单清理：超限时整体清空，避免无限增长
+            _TAG_CACHE.clear()
+        _TAG_CACHE[str(path)] = (mtime_ns, size, dict(entry))
+
+
+def invalidate_cache(path: str | Path | None = None) -> None:
+    """标签写入后使缓存失效；无参数则清空全部"""
+    with _TAG_CACHE_LOCK:
+        if path is None:
+            _TAG_CACHE.clear()
+        else:
+            _TAG_CACHE.pop(str(path), None)
 
 
 def resolve_path(rel: str | None) -> Path:
@@ -75,8 +111,40 @@ def browse(rel: str | None = None) -> dict[str, Any]:
     }
 
 
+def _entry_for(p: Path) -> dict[str, Any]:
+    """读取单个文件的列表摘要（不含封面二进制，命中缓存则直接复用）"""
+    try:
+        stat = p.stat()
+    except OSError as exc:
+        raise FileNotFoundError(str(exc)) from exc
+    cached = _cache_get(p, stat.st_mtime_ns, stat.st_size)
+    if cached is not None:
+        return cached
+    tags = read_tags(p, include_cover=False)
+    entry = {
+        "path": rel_path(p),
+        "name": p.name,
+        "title": tags.get("title") or p.stem,
+        "artist": tags.get("artist") or "",
+        "album": tags.get("album") or "",
+        "albumartist": tags.get("albumartist") or "",
+        "genre": tags.get("genre") or "",
+        "date": tags.get("date") or "",
+        "tracknumber": tags.get("tracknumber") or "",
+        "duration": tags.get("duration") or 0,
+        "format": tags.get("format") or p.suffix.lower().lstrip("."),
+        "size": tags.get("size") or stat.st_size,
+        "has_cover": bool(tags.get("cover")),
+        "has_lyrics": bool(tags.get("lyrics")),
+        "_mtime_ns": stat.st_mtime_ns,
+    }
+    cacheable = {k: v for k, v in entry.items() if k != "_mtime_ns"}
+    _cache_put(p, stat.st_mtime_ns, stat.st_size, cacheable)
+    return cacheable
+
+
 def scan(rel: str | None = None, recursive: bool = True) -> list[dict[str, Any]]:
-    """扫描音乐文件并读取标签"""
+    """扫描音乐文件并读取标签（并行读取，大目录显著加速）"""
     path = resolve_path(rel)
     if not path.exists():
         raise FileNotFoundError(f"路径不存在: {rel}")
@@ -89,34 +157,34 @@ def scan(rel: str | None = None, recursive: bool = True) -> list[dict[str, Any]]
     else:
         paths = [p for p in path.iterdir() if p.is_file() and is_supported(p)]
 
-    results = []
-    for p in sorted(paths, key=lambda x: str(x).lower()):
+    paths.sort(key=lambda x: str(x).lower())
+    if not paths:
+        return []
+
+    def safe_entry(target: Path) -> dict[str, Any]:
         try:
-            tags = read_tags(p)
-            results.append({
-                "path": rel_path(p),
-                "name": p.name,
-                "title": tags.get("title") or p.stem,
-                "artist": tags.get("artist") or "",
-                "album": tags.get("album") or "",
-                "albumartist": tags.get("albumartist") or "",
-                "genre": tags.get("genre") or "",
-                "date": tags.get("date") or "",
-                "tracknumber": tags.get("tracknumber") or "",
-                "duration": tags.get("duration") or 0,
-                "format": tags.get("format") or p.suffix.lower().lstrip("."),
-                "size": tags.get("size") or p.stat().st_size,
-                "has_cover": bool(tags.get("cover")),
-                "has_lyrics": bool(tags.get("lyrics")),
-            })
+            return _entry_for(target)
         except Exception as exc:
-            logger.warning("扫描文件失败 %s: %s", p, exc)
-            results.append({
-                "path": rel_path(p), "name": p.name, "title": p.stem,
-                "artist": "", "album": "", "format": p.suffix.lower().lstrip("."),
+            logger.warning("扫描文件失败 %s: %s", target, exc)
+            return {
+                "path": rel_path(target), "name": target.name, "title": target.stem,
+                "artist": "", "album": "", "format": target.suffix.lower().lstrip("."),
                 "error": str(exc),
-            })
-    return results
+            }
+
+    # 文件较少时串行更快（避免线程池调度开销）
+    if len(paths) <= 64:
+        return [safe_entry(p) for p in paths]
+
+    # 大目录按块并行：每个线程处理一整段，避免逐个任务调度的开销
+    workers = min(_SCAN_WORKERS, max(2, len(paths) // 32))
+    chunk_size = (len(paths) + workers - 1) // workers
+    chunks = [paths[i:i + chunk_size] for i in range(0, len(paths), chunk_size)]
+
+    with ThreadPoolExecutor(max_workers=len(chunks)) as pool:
+        parts = list(pool.map(lambda chunk: [safe_entry(p) for p in chunk], chunks))
+
+    return [entry for part in parts for entry in part]
 
 
 def organize_file(rel: str, pattern: str = "{artist}/{album}/{track:02d} - {title}",
