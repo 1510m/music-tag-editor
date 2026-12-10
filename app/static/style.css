@@ -500,9 +500,8 @@ button { cursor: pointer; }
 .user-tools { display: flex; align-items: center; gap: 6px; }
 .user-chip {
   padding: 5px 10px; border-radius: 20px; font-size: 11px;
-  color: var(--text-muted); background: var(--bg-soft); cursor: pointer;
+  color: var(--text-muted); background: var(--bg-soft);
 }
-.user-chip:hover { color: var(--accent-text); }
 .user-list { display: flex; flex-direction: column; gap: 8px; }
 .user-row {
   display: flex; align-items: center; gap: 10px;

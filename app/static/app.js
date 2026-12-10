@@ -292,7 +292,6 @@
       state.user = me;
       $('#userTools').hidden = false;
       $('#userChip').textContent = me.username;
-      $('#userChip').title = tr('点击修改密码', 'Click to change password');
       $('#userBtn').hidden = me.role !== 'admin';
       // 整理归档仅管理员可用，普通用户禁用并给出提示
       $('#organizeBtn').title = isAdmin() ? '' : tr('需要管理员权限', 'Admin permission required');
@@ -1026,8 +1025,14 @@
         </div>
       </div>
       <div class="form-section">
-        <h3>${tr('选项', 'Options')}</h3>
-        <label class="check-item"><input type="checkbox" id="batchMerge" checked />${tr('仅填充空字段（否则覆盖已有值）', 'Only fill empty fields (otherwise overwrite)')}</label>
+        <h3>${tr('写入方式', 'Write mode')}</h3>
+        <label class="field full"><span>${tr('选项', 'Options')}</span>
+          <select id="batchMode">
+            <option value="fill" selected>${tr('仅填充空字段', 'Only fill empty fields')}</option>
+            <option value="overwrite">${tr('覆盖已有值', 'Overwrite existing values')}</option>
+          </select>
+        </label>
+        <div class="hint" style="margin-top:8px">${tr('仅填充空字段：保留已有标签；覆盖已有值：用上方填写的内容替换。', 'Fill empty only keeps existing tags; overwrite replaces them with the values above.')}</div>
       </div>
       <div class="hint">${tr('已选择', 'Selected')} ${state.selected.size} ${tr('个文件', 'files')}：${[...state.selected].slice(0, 4).map(f => `<span class="file-pill">${esc(f.split('/').pop())}</span>`).join('')}${state.selected.size > 4 ? `… ${tr('等', 'and')} ${state.selected.size}` : ''}</div>`;
     openModal(tr('批量编辑标签', 'Batch Edit Tags'), tr('一次性更新多首歌曲的共同字段', 'Update common fields across multiple tracks at once'), body,
@@ -1042,7 +1047,7 @@
       try {
         const result = await api('/api/tags/batch', {
           method: 'POST',
-          body: { files: [...state.selected], tags, merge: $('#batchMerge').checked },
+          body: { files: [...state.selected], tags, merge: $('#batchMode').value === 'fill' },
         });
         toast(tr(`批量更新完成：${result.updated} 个成功${result.failed.length ? `，${result.failed.length} 个失败` : ''}`, `Batch update: ${result.updated} succeeded${result.failed.length ? `, ${result.failed.length} failed` : ''}`), 'success');
         closeModal();
@@ -1056,10 +1061,19 @@
   $('#repairBtn').onclick = () => {
     const fields = ['title', 'artist', 'album', 'date', 'genre', 'lyrics', 'cover'];
     const labels = Object.fromEntries(fields.map(f => [f, fieldLabel(f)]));
+    const storeKey = 'mte-repair-fields';
+    let lastFields = ['title', 'artist', 'album', 'date'];
+    try {
+      const saved = JSON.parse(localStorage.getItem(storeKey) || 'null');
+      if (Array.isArray(saved)) {
+        const valid = saved.filter(f => fields.includes(f));
+        if (valid.length) lastFields = valid;
+      }
+    } catch (e) { /* 忽略损坏的本地记录 */ }
     const body = `
       <div class="hint" style="margin-bottom:12px">${tr('对选中的', 'For the selected')} <b>${state.selected.size}</b> ${tr('个文件，检测缺失字段并从多源曲库自动补全。已有值不会被覆盖。', 'files, detect missing fields and auto-fill from multiple sources. Existing values are kept.')}</div>
       <div class="form-section"><h3>${tr('要修复的字段', 'Fields to repair')}</h3>
-        <div class="check-grid">${fields.map(f => `<label class="check-item"><input type="checkbox" data-repair="${f}" ${['title','artist','album','year'].includes(f) || f === 'date' ? 'checked' : ''} /> ${labels[f]}</label>`).join('')}</div>
+        <div class="check-grid">${fields.map(f => `<label class="check-item"><input type="checkbox" data-repair="${f}" ${lastFields.includes(f) ? 'checked' : ''} /> ${labels[f]}</label>`).join('')}</div>
       </div>
       <div class="repair-progress" id="repairProgress" hidden>
         <div class="repair-progress-head">
@@ -1079,6 +1093,7 @@
     $('#repairOk').onclick = async () => {
       const selectedFields = $$('[data-repair]:checked').map(el => el.dataset.repair);
       if (!selectedFields.length) { toast(tr('请选择要修复的字段', 'Select at least one field'), 'error'); return; }
+      try { localStorage.setItem(storeKey, JSON.stringify(selectedFields)); } catch (e) { /* 忽略 */ }
       const files = [...state.selected];
       if (!files.length) { toast(tr('请先选择文件', 'Select files first'), 'error'); return; }
 
@@ -1321,7 +1336,6 @@
   }
 
   $('#userBtn').onclick = openUsers;
-  $('#userChip').onclick = () => { if (state.user) openChangePassword(state.user.username); };
   $('#logoutBtn').onclick = async () => {
     try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* 忽略 */ }
     location.href = '/login';
