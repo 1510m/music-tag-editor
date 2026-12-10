@@ -183,14 +183,39 @@ class ScraperManager:
             return await scraper.get_cover(url)
         return await self.sources[0].get_cover(url) if self.sources else None
 
+    @staticmethod
+    def _relevance(t: TrackInfo, title: str, artist: str) -> int:
+        """候选与目标的匹配度：标题精确 > 标题包含；艺术家一致加权。
+        避免 completeness 相近时把热门歌排在真正目标曲目前面。"""
+        score = 0
+        ct = clean_query(t.title).lower()
+        target = title.lower()
+        if ct and target:
+            if ct == target:
+                score += 100
+            elif len(target) >= 2 and target in ct:
+                # 候选标题包含完整目标（如“花妖 (Live)”）；不做反向包含，
+                # 避免短标题“xyz”因被目标包含而误加分
+                score += 40
+        ca = clean_query(t.artist).lower()
+        if ca and artist and (artist.lower() in ca or ca in artist.lower()):
+            score += 20
+        # 伴奏版降权，避免误匹配到正曲的伴奏
+        if "伴奏" in ct or "伴奏" in t.title:
+            score -= 15
+        return score + t.completeness()
+
     async def auto_match(self, filename: str, existing_artist: str = "",
                          existing_title: str = "", limit: int = 10,
                          sources: Optional[list[str]] = None) -> list[TrackInfo]:
-        """根据文件名/已有标签自动搜索最佳匹配"""
+        """根据文件名/已有标签自动搜索最佳匹配（标题/艺术家匹配优先）"""
         title = clean_query(existing_title or filename)
         query = " ".join(p for p in (existing_artist, title) if p).strip() or clean_query(filename)
         results = await self.search(query, limit=limit, sources=sources)
         # 若带艺术家搜索无果，退化为纯标题搜索
         if not results and existing_artist:
             results = await self.search(title, limit=limit, sources=sources)
+        # 按与目标标题/艺术家的匹配度重排：精确匹配优先，避免误用热门歌标签
+        if title:
+            results.sort(key=lambda t: (-self._relevance(t, title, existing_artist), t.title))
         return results

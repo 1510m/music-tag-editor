@@ -8,7 +8,7 @@ from pathlib import Path
 
 # 应用版本号：仅在发布（推送镜像）前递增；本地测试阶段的改动不升版本
 # 此处为唯一来源，其它模块与部署文件（Dockerfile label）需同步
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 # 容器内默认挂载点；本地开发时若不存在则回退到项目下的 music 目录
 _default_root = Path(os.getenv("MUSIC_ROOT", "/music"))

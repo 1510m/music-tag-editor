@@ -10,6 +10,7 @@ docker-compose.override.yml
 config/users.json
 config/settings.json
 config/tags-cache.json
+config/dir-snapshots.json
 
 # 音乐库内容（仅保留目录占位）
 music/*

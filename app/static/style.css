@@ -148,6 +148,18 @@ button { cursor: pointer; }
 .dir-item svg { flex: 0 0 auto; color: var(--text-muted); }
 .dir-item.active svg { color: var(--accent); }
 .dir-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 目录树 */
+.tree-item { gap: 5px; }
+.tree-toggle {
+  flex: 0 0 auto; width: 14px; height: 14px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 0; background: transparent; color: var(--text-muted); cursor: pointer;
+  transition: transform .12s;
+}
+.tree-toggle.open { transform: rotate(90deg); }
+.tree-toggle:hover { color: var(--accent-text); }
+.tree-toggle-spacer { flex: 0 0 auto; width: 14px; }
+.tree-children { display: block; }
 .dir-up { color: var(--text-muted) !important; }
 .loading, .empty-mini { padding: 20px; text-align: center; color: var(--text-faint); font-size: 12px; }
 .sidebar-foot {
@@ -559,6 +571,12 @@ button { cursor: pointer; }
 
 /* ============ 歌曲详情 ============ */
 .detail-layout { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 18px; }
+/* 三列：封面 | 标签字段 | 歌词，歌词填充原本右侧空白 */
+.detail-layout.with-lyrics { grid-template-columns: 180px minmax(0, 1fr) 290px; align-items: stretch; }
+/* 封面固定尺寸，不随行高拉伸；歌词列拉伸至与标签列等高 */
+.with-lyrics .detail-cover, .with-lyrics .detail-cover-col { align-self: start; }
+.detail-cover-col { display: flex; flex-direction: column; gap: 12px; }
+.detail-cover-col .cover-actions { flex-wrap: wrap; }
 .detail-cover {
   width: 180px; height: 180px; border-radius: 12px; object-fit: cover;
   background: var(--bg-soft); border: 1px solid var(--border);
@@ -569,16 +587,29 @@ button { cursor: pointer; }
 .detail-grid { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 7px 12px; font-size: 12px; align-content: start; }
 .detail-grid dt { color: var(--text-muted); white-space: nowrap; }
 .detail-grid dd { margin: 0; word-break: break-word; line-height: 1.5; }
-.detail-lyrics-wrap { margin-top: 18px; }
-.detail-lyrics-wrap h3 { margin: 0 0 8px; font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .5px; }
+/* 查看视图的只读值框：与编辑视图 input 尺寸、对齐完全一致 */
+.detail-fields .field-value {
+  width: 100%; box-sizing: border-box;
+  border: 1px solid var(--border); background: var(--bg-elev);
+  border-radius: 7px; padding: 8px 10px; font-size: 12px; line-height: normal;
+  word-break: break-word; display: flex; align-items: center;
+}
+.detail-fields .field-value.is-empty { color: var(--text-faint); }
+.detail-lyrics-wrap { margin-top: 18px; min-width: 0; display: flex; flex-direction: column; }
+.with-lyrics .detail-lyrics-wrap { margin-top: 0; }
+.detail-lyrics-wrap h3 { margin: 0 0 8px; font-size: 12px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .5px; flex: none; }
 .detail-lyrics {
   max-height: 260px; overflow-y: auto; background: var(--bg-soft);
   border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px;
   font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px;
   line-height: 1.7; white-space: pre-wrap; word-break: break-word; color: var(--text);
 }
+/* 三列布局下歌词框填满整列高度、与标签列上下对齐；行高由标签列决定，歌词超出只滚动不撑开 */
+.with-lyrics .detail-lyrics-wrap { min-height: 0; overflow: hidden; }
+.with-lyrics .detail-lyrics { flex: 1 1 0; height: 0; min-height: 0; max-height: none; }
 .detail-empty { color: var(--text-faint); font-style: italic; }
 textarea.detail-lyrics { width: 100%; min-height: 200px; resize: vertical; display: block; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.with-lyrics textarea.detail-lyrics { flex: 1; min-height: 0; height: auto; resize: none; }
 
 /* ============ Toast ============ */
 #toastRoot { position: fixed; top: 72px; right: 20px; z-index: 200; display: flex; flex-direction: column; gap: 8px; }
@@ -601,4 +632,9 @@ textarea.detail-lyrics { width: 100%; min-height: 200px; resize: vertical; displ
   .layout { grid-template-columns: 180px minmax(0,1fr); }
   .editor { position: fixed; right: 0; top: 60px; bottom: 0; width: 330px; z-index: 50; transform: translateX(100%); transition: transform .2s; box-shadow: -8px 0 24px rgba(0,0,0,.1); }
   .editor.open { transform: none; }
+  /* 窄屏下详情弹窗歌词回到下方，避免三列挤压 */
+  .detail-layout.with-lyrics { grid-template-columns: 150px minmax(0, 1fr); }
+  .detail-cover, .detail-cover-col { grid-column: 1; }
+  .detail-lyrics-wrap { grid-column: 2; margin-top: 0; }
+  .with-lyrics .detail-lyrics, .with-lyrics textarea.detail-lyrics { max-height: 220px; min-height: 160px; height: auto; }
 }

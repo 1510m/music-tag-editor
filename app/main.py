@@ -23,6 +23,7 @@ from .config import (
 )
 from .metadata import AudioMetadata, is_supported, read_tags, write_tags
 from .scrapers import ScraperManager, TrackInfo
+from .scrapers.manager import clean_query
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -138,6 +139,8 @@ class RepairRequest(BaseModel):
     sources: Optional[list[str]] = None
     fields: list[str] = Field(default_factory=lambda: ["title", "artist", "album", "year", "cover", "lyrics"])
     write: bool = True
+    # 歌词/封面覆盖模式：仅对 lyrics、cover 生效，文字字段仍只补全空缺
+    overwrite_media: bool = False
 
 
 class OrganizeRequest(BaseModel):
@@ -268,17 +271,17 @@ async def update_settings(req: SettingsRequest, request: Request):
 
 
 @app.get("/api/browse")
-async def browse(path: Optional[str] = Query(None)):
+async def browse(path: Optional[str] = Query(None), dirs_only: bool = Query(False)):
     try:
-        return scanner.browse(path)
+        return scanner.browse(path, dirs_only=dirs_only)
     except (FileNotFoundError, PermissionError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/api/files")
-async def files(path: Optional[str] = Query(None), recursive: bool = True):
+async def files(path: Optional[str] = Query(None), recursive: bool = True, refresh: bool = False):
     try:
-        return {"files": scanner.scan(path, recursive)}
+        return {"files": scanner.scan(path, recursive, refresh=refresh)}
     except (FileNotFoundError, PermissionError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -532,7 +535,13 @@ async def repair(req: RepairRequest):
         try:
             target = scanner.resolve_path(rel)
             tags = read_tags(target)
-            missing = [f for f in req.fields if not tags.get(f)]
+            # 歌词/封面可在覆盖模式下强制重刮；文字字段始终只补全空缺
+            media_fields = ("lyrics", "cover")
+            def needs_work(f: str) -> bool:
+                if not tags.get(f):
+                    return True
+                return req.overwrite_media and f in media_fields
+            missing = [f for f in req.fields if needs_work(f)]
             item["missing"] = missing
             if not missing:
                 item["status"] = "complete"
@@ -545,7 +554,22 @@ async def repair(req: RepairRequest):
                 item["status"] = "no_match"
                 results.append(item)
                 continue
-            best = matches[0]
+            # 只接受标题确实匹配的候选：auto_match 已按匹配度重排，
+            # 但若搜索结果里根本没有这首曲子，best 仍可能是别的歌，拒绝写入以免污染标签
+            want_title = clean_query(tags.get("title", "") or target.name).lower()
+            def title_ok(c: TrackInfo) -> bool:
+                ct = clean_query(c.title).lower()
+                if not want_title or not ct:
+                    return False
+                # 只接受标题相等，或候选标题包含完整目标（如“花妖 (Live)”）；
+                # 不接受目标包含候选的反向关系，避免“xyz”误匹配“不存在的歌曲xyz987”
+                return ct == want_title or (len(want_title) >= 2 and want_title in ct)
+            best = next((c for c in matches if title_ok(c)), None)
+            if best is None:
+                item["status"] = "no_match"
+                item["reason"] = "no_title_match"
+                results.append(item)
+                continue
             await manager.enrich(best, sources=sources)
             field_map = {
                 "title": "title", "artist": "artist", "album": "album",

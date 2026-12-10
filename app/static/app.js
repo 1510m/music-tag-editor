@@ -5,6 +5,9 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  // 中文按拼音排序（浏览器 Intl 的 zh collation 即拼音），数字用自然序
+  const zhCompare = (a, b) => String(a ?? '').localeCompare(String(b ?? ''), 'zh', { numeric: true, sensitivity: 'base' });
+  const byName = (a, b) => zhCompare(a.name, b.name);
 
   const state = {
     path: '',
@@ -20,6 +23,9 @@
     sort: { key: '', dir: 'asc' },
     page: 1,
     pageSize: 100,
+    dirChildren: new Map(),   // 目录树：path -> 子目录列表（懒加载缓存）
+    treeExpanded: new Set(),  // 展开的节点 path
+    treeLoading: new Set(),   // 正在加载子目录的节点
     _renderKey: '',
     coverData: null,
     scrape: { results: [], selected: null, keyword: '', target: null },
@@ -130,6 +136,9 @@
     bitrate:     { zh: '码率',       en: 'Bitrate' },
     samplerate:  { zh: '采样率',     en: 'Sample Rate' },
   };
+  // 详情查看/编辑共用的可编辑标签字段（顺序即显示顺序），保证两视图布局一致
+  const DETAIL_TAG_FIELDS = ['title', 'artist', 'albumartist', 'album', 'date', 'genre',
+    'tracknumber', 'tracktotal', 'discnumber', 'disctotal', 'composer', 'comment'];
   let lang = LANGS.some(l => l.code === localStorage.getItem('mte-lang'))
     ? localStorage.getItem('mte-lang') : 'zh';
   document.documentElement.dataset.lang = lang;
@@ -241,10 +250,7 @@
     applyStaticI18n();
     // 重绘依赖语言的动态视图（面包屑/目录/筛选选项/文件列表/编辑器信息）
     renderBreadcrumb();
-    if (state.path !== undefined) {
-      const lastDirs = state._lastDirs;
-      if (lastDirs) renderDirs(lastDirs);
-    }
+    renderDirTree();
     populateFilterOptions();
     renderFiles();
     if (state.current && state.tags) selectFile(state.current);
@@ -316,8 +322,12 @@
     try {
       const data = await api(`/api/browse?path=${encodeURIComponent(path || '')}`);
       state.path = data.current === '.' ? '' : data.current;
+      // 树缓存：当前目录的子目录顺便写入，避免再请求一次
+      state.dirChildren.set(state.path, data.dirs || []);
+      // 展开从根到当前目录的路径，让当前目录在树中可见
+      expandPathTo(state.path);
       renderBreadcrumb();
-      renderDirs(data);
+      renderDirTree();
       await loadFiles(state.path);
     } catch (e) {
       toast(e.message, 'error');
@@ -336,23 +346,74 @@
     $$('#breadcrumb button').forEach(b => b.onclick = () => loadDir(b.dataset.path));
   }
 
-  function renderDirs(data) {
-    state._lastDirs = data;
-    const list = $('#dirList');
-    let html = '';
-    if (data.parent !== null && data.parent !== undefined) {
-      html += `<div class="dir-item dir-up" data-path="${esc(data.parent)}">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
-        <span>.. ${tr('上一级', 'Up one level')}</span></div>`;
-    }
-    data.dirs.forEach(d => {
-      html += `<div class="dir-item" data-path="${esc(d.path)}">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
-        <span>${esc(d.name)}</span></div>`;
+  // 展开从根目录到指定路径的所有祖先节点
+  function expandPathTo(path) {
+    state.treeExpanded.add(''); // 根节点（音乐库）默认展开
+    let acc = '';
+    path.split('/').filter(Boolean).forEach(p => {
+      acc = acc ? acc + '/' + p : p;
+      state.treeExpanded.add(acc);
     });
-    if (!html) html = `<div class="empty-mini">${tr('（无子目录）', '(no subfolders)')}</div>`;
-    list.innerHTML = html;
+  }
+
+  // 懒加载某个节点的子目录（仅列目录，不扫文件）
+  async function ensureDirChildren(path) {
+    if (state.dirChildren.has(path) || state.treeLoading.has(path)) return;
+    state.treeLoading.add(path);
+    try {
+      const data = await api(`/api/browse?path=${encodeURIComponent(path)}&dirs_only=1`);
+      state.dirChildren.set(path, data.dirs || []);
+    } catch (e) {
+      state.dirChildren.set(path, []);
+    } finally {
+      state.treeLoading.delete(path);
+    }
+  }
+
+  // 渲染目录树：从根开始，逐层展开已加载的子目录
+  function renderDirTree() {
+    const list = $('#dirList');
+    const rootDirs = state.dirChildren.get('') || [];
+    if (!rootDirs.length) {
+      list.innerHTML = `<div class="empty-mini">${tr('（无子目录）', '(no subfolders)')}</div>`;
+      return;
+    }
+    const node = (d, depth) => {
+      const expanded = state.treeExpanded.has(d.path);
+      const children = state.dirChildren.get(d.path);
+      const hasChildren = children === undefined ? true : children.length > 0; // 未加载时先显示箭头
+      const active = state.path === d.path ? ' active' : '';
+      const arrow = hasChildren
+        ? `<button type="button" class="tree-toggle ${expanded ? 'open' : ''}" data-toggle="${esc(d.path)}" aria-label="${tr('展开/折叠', 'Expand/collapse')}">
+             <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m9 18 6-6-6-6"/></svg>
+           </button>`
+        : `<span class="tree-toggle-spacer"></span>`;
+      let html = `<div class="tree-node">
+        <div class="dir-item tree-item${active}" data-path="${esc(d.path)}" style="padding-left:${6 + depth * 15}px">
+          ${arrow}
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+          <span>${esc(d.name)}</span>
+        </div>`;
+      if (expanded && children) {
+        const sorted = [...children].sort(byName);
+        html += `<div class="tree-children">${sorted.map(c => node(c, depth + 1)).join('')}</div>`;
+      }
+      html += `</div>`;
+      return html;
+    };
+    list.innerHTML = [...rootDirs].sort(byName).map(d => node(d, 0)).join('');
+    // 事件委托：整棵树只绑定一次
     $$('.dir-item', list).forEach(el => el.onclick = () => loadDir(el.dataset.path));
+    $$('.tree-toggle', list).forEach(btn => btn.onclick = (e) => {
+      e.stopPropagation();
+      const p = btn.dataset.toggle;
+      if (state.treeExpanded.has(p)) state.treeExpanded.delete(p);
+      else state.treeExpanded.add(p);
+      renderDirTree();
+      if (state.treeExpanded.has(p)) {
+        ensureDirChildren(p).then(renderDirTree);
+      }
+    });
   }
 
   // 扫描提示：超过 200ms 才显示，避免小目录快速加载时闪烁
@@ -366,10 +427,10 @@
     $('#scanOverlay').hidden = true;
   }
 
-  async function loadFiles(path) {
+  async function loadFiles(path, refresh = false) {
     showScanLoading();
     try {
-      const data = await api(`/api/files?path=${encodeURIComponent(path || '')}&recursive=false`);
+      const data = await api(`/api/files?path=${encodeURIComponent(path || '')}&recursive=false${refresh ? '&refresh=1' : ''}`);
       state.files = data.files || [];
       state.selected.clear();
       populateFilterOptions();
@@ -412,21 +473,23 @@
 
   function sortedFiles(files) {
     const { key, dir } = state.sort;
-    if (!key) return files;
     const sign = dir === 'desc' ? -1 : 1;
+    // 未指定排序字段时，默认按文件名拼音升序
+    const sortKey = key || 'name';
+    const cmp = key ? sign : 1;
     return [...files].sort((a, b) => {
-      const av = String(a[key] || '');
-      const bv = String(b[key] || '');
+      const av = String(a[sortKey] || '');
+      const bv = String(b[sortKey] || '');
       if (!av && bv) return 1;
       if (av && !bv) return -1;
       if (!av && !bv) return 0;
-      return av.localeCompare(bv, 'zh', { numeric: true, sensitivity: 'base' }) * sign;
+      return zhCompare(av, bv) * cmp;
     });
   }
 
   function populateFilterOptions() {
-    const artists = [...new Set(state.files.map(f => f.artist).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh'));
-    const albums = [...new Set(state.files.map(f => f.album).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh'));
+    const artists = [...new Set(state.files.map(f => f.artist).filter(Boolean))].sort(zhCompare);
+    const albums = [...new Set(state.files.map(f => f.album).filter(Boolean))].sort(zhCompare);
     const artistSel = $('#filterArtist');
     const currentArtist = artistSel.value;
     artistSel.innerHTML = `<option value="${FILTER_NONE}">${uiText('none')}</option>` +
@@ -596,7 +659,15 @@
     renderFiles();
   };
   $('#filterInput').oninput = (e) => { state.filter = e.target.value; renderFiles(); };
-  $('#refreshDirBtn').onclick = () => loadDir(state.path);
+  $('#refreshDirBtn').onclick = async () => {
+    // 清空目录树缓存并重新展开到当前路径，使新增/删除的目录可见
+    state.dirChildren.clear();
+    state.treeExpanded.clear();
+    expandPathTo(state.path);
+    await loadDir(state.path);
+    // 强制重扫文件列表：跳过目录快照，让外部工具修改的标签也能刷新
+    await loadFiles(state.path, true);
+  };
 
   /* ---------- 高级筛选 ---------- */
   const filterPopover = $('#filterPopover');
@@ -632,33 +703,20 @@
   }
 
   function renderDetailView(path, t) {
-    const pair = (label, value) => `<dt>${esc(label)}</dt><dd>${esc(value || '—')}</dd>`;
-    const track = t.tracknumber
-      ? `${t.tracknumber}${t.tracktotal ? ' / ' + t.tracktotal : ''}` : '';
-    const disc = t.discnumber
-      ? `${t.discnumber}${t.disctotal ? ' / ' + t.disctotal : ''}` : '';
-    const rows = [
-      pair(fieldLabel('title'), t.title), pair(fieldLabel('artist'), t.artist),
-      pair(fieldLabel('albumartist'), t.albumartist), pair(fieldLabel('album'), t.album),
-      pair(fieldLabel('date'), t.date), pair(fieldLabel('genre'), t.genre),
-      pair(fieldLabel('tracknumber'), track), pair(fieldLabel('discnumber'), disc),
-      pair(fieldLabel('composer'), t.composer), pair(fieldLabel('comment'), t.comment),
-      pair(fieldLabel('format'), (t.format || '').toUpperCase()), pair(fieldLabel('filename'), t.filename),
-      pair(fieldLabel('size'), fmtSize(t.size)), pair(fieldLabel('duration'), fmtDuration(t.duration)),
-      pair(fieldLabel('bitrate'), t.bitrate ? Math.round(t.bitrate / 1000) + ' kbps' : ''),
-      pair(fieldLabel('samplerate'), t.samplerate ? (t.samplerate / 1000).toFixed(1) + ' kHz' : ''),
-    ].join('');
+    // 与编辑视图共用 .form-grid + .field 结构，字段位置一一对应
+    const cell = (label, value) => `<div class="field"><span>${esc(label)}</span><div class="field-value${value ? '' : ' is-empty'}">${esc(value || '—')}</div></div>`;
+    const grid = DETAIL_TAG_FIELDS.map(f => cell(fieldLabel(f), t[f])).join('');
 
     const body = `
-      <div class="detail-layout">
+      <div class="detail-layout with-lyrics">
         <div class="detail-cover">
           ${t.cover ? `<img src="/api/cover?path=${encodeURIComponent(path)}&t=${Date.now()}" onerror="this.parentElement.textContent='${tr('封面加载失败', 'Cover failed to load')}'" />` : tr('暂无封面', 'No cover')}
         </div>
-        <dl class="detail-grid">${rows}</dl>
-      </div>
-      <div class="detail-lyrics-wrap">
-        <h3>${fieldLabel('lyrics')}</h3>
-        <div class="detail-lyrics ${t.lyrics ? '' : 'detail-empty'}">${t.lyrics ? esc(t.lyrics) : tr('暂无歌词，可使用「刮削歌词」获取', 'No lyrics yet — try the scrape function')}</div>
+        <div class="form-grid detail-fields" style="grid-template-columns:1fr 1fr">${grid}</div>
+        <div class="detail-lyrics-wrap">
+          <h3>${fieldLabel('lyrics')}</h3>
+          <div class="detail-lyrics ${t.lyrics ? '' : 'detail-empty'}">${t.lyrics ? esc(t.lyrics) : tr('暂无歌词，可使用「刮削歌词」获取', 'No lyrics yet — try the scrape function')}</div>
+        </div>
       </div>`;
     openModal(tr('歌曲详情', 'Track Details'), path, body,
       `<button class="btn" id="detailClose">${tr('关闭', 'Close')}</button>
@@ -670,25 +728,25 @@
   }
 
   function renderDetailEdit(path, t) {
-    const editFields = ['title', 'artist', 'albumartist', 'album', 'date', 'genre',
-      'tracknumber', 'tracktotal', 'discnumber', 'disctotal', 'composer', 'comment'];
-    const grid = editFields.map(f => `
+    const grid = DETAIL_TAG_FIELDS.map(f => `
       <label class="field"><span>${fieldLabel(f)}</span><input data-detail-field="${f}" value="${esc(t[f] || '')}" /></label>`).join('');
 
     const body = `
-      <div class="detail-layout">
-        <div class="detail-cover" id="detailEditCover">
-          ${t.cover ? `<img src="/api/cover?path=${encodeURIComponent(path)}&t=${Date.now()}" />` : tr('暂无封面', 'No cover')}
+      <div class="detail-layout with-lyrics">
+        <div class="detail-cover-col">
+          <div class="detail-cover" id="detailEditCover">
+            ${t.cover ? `<img src="/api/cover?path=${encodeURIComponent(path)}&t=${Date.now()}" />` : tr('暂无封面', 'No cover')}
+          </div>
+          <div class="cover-actions">
+            <label class="btn btn-xs">${tr('更换封面', 'Replace Cover')}<input type="file" id="detailCoverFile" accept="image/*" hidden /></label>
+            <button class="btn btn-xs btn-danger" id="detailRemoveCover">${tr('移除封面', 'Remove Cover')}</button>
+          </div>
         </div>
         <div class="form-grid" style="grid-template-columns:1fr 1fr">${grid}</div>
-      </div>
-      <div class="cover-actions" style="margin:12px 0">
-        <label class="btn btn-xs">${tr('更换封面', 'Replace Cover')}<input type="file" id="detailCoverFile" accept="image/*" hidden /></label>
-        <button class="btn btn-xs btn-danger" id="detailRemoveCover">${tr('移除封面', 'Remove Cover')}</button>
-      </div>
-      <div class="detail-lyrics-wrap">
-        <h3>${fieldLabel('lyrics')}</h3>
-        <textarea id="detailEditLyrics" class="detail-lyrics" rows="8" placeholder="${tr('支持 LRC 时间轴歌词…', 'LRC timestamped lyrics supported…')}">${esc(t.lyrics || '')}</textarea>
+        <div class="detail-lyrics-wrap">
+          <h3>${fieldLabel('lyrics')}</h3>
+          <textarea id="detailEditLyrics" class="detail-lyrics" rows="8" placeholder="${tr('支持 LRC 时间轴歌词…', 'LRC timestamped lyrics supported…')}">${esc(t.lyrics || '')}</textarea>
+        </div>
       </div>`;
     openModal(tr('编辑标签', 'Edit Tags'), path, body,
       `<button class="btn" id="detailEditCancel">${tr('取消', 'Cancel')}</button>
@@ -1062,6 +1120,7 @@
     const fields = ['title', 'artist', 'album', 'date', 'genre', 'lyrics', 'cover'];
     const labels = Object.fromEntries(fields.map(f => [f, fieldLabel(f)]));
     const storeKey = 'mte-repair-fields';
+    const modeKey = 'mte-repair-media-mode';
     let lastFields = ['title', 'artist', 'album', 'date'];
     try {
       const saved = JSON.parse(localStorage.getItem(storeKey) || 'null');
@@ -1070,10 +1129,21 @@
         if (valid.length) lastFields = valid;
       }
     } catch (e) { /* 忽略损坏的本地记录 */ }
+    const lastMode = localStorage.getItem(modeKey) === 'overwrite' ? 'overwrite' : 'fill';
     const body = `
-      <div class="hint" style="margin-bottom:12px">${tr('对选中的', 'For the selected')} <b>${state.selected.size}</b> ${tr('个文件，检测缺失字段并从多源曲库自动补全。已有值不会被覆盖。', 'files, detect missing fields and auto-fill from multiple sources. Existing values are kept.')}</div>
+      <div class="hint" style="margin-bottom:12px">${tr('对选中的', 'For the selected')} <b>${state.selected.size}</b> ${tr('个文件，检测缺失字段并从多源曲库自动补全。文字字段只补全空缺；歌词和封面可配置是否覆盖。', 'files, detect missing fields and auto-fill from multiple sources. Text fields fill gaps only; lyrics and cover can be set to overwrite.')}</div>
       <div class="form-section"><h3>${tr('要修复的字段', 'Fields to repair')}</h3>
         <div class="check-grid">${fields.map(f => `<label class="check-item"><input type="checkbox" data-repair="${f}" ${lastFields.includes(f) ? 'checked' : ''} /> ${labels[f]}</label>`).join('')}</div>
+      </div>
+      <div class="form-section">
+        <h3>${tr('歌词 / 封面处理', 'Lyrics / Cover handling')}</h3>
+        <label class="field full"><span>${tr('已有歌词或封面时', 'When lyrics or cover already exist')}</span>
+          <select id="repairMediaMode">
+            <option value="fill" ${lastMode === 'fill' ? 'selected' : ''}>${tr('保留已有（仅补全空缺）', 'Keep existing (fill gaps only)')}</option>
+            <option value="overwrite" ${lastMode === 'overwrite' ? 'selected' : ''}>${tr('用刮削结果覆盖已有', 'Overwrite with scraped results')}</option>
+          </select>
+        </label>
+        <div class="hint" style="margin-top:8px">${tr('此选项仅影响歌词和封面；标题、艺术家等文字字段始终只补全空缺。', 'This option affects only lyrics and cover; text fields such as title and artist always fill gaps only.')}</div>
       </div>
       <div class="repair-progress" id="repairProgress" hidden>
         <div class="repair-progress-head">
@@ -1093,7 +1163,11 @@
     $('#repairOk').onclick = async () => {
       const selectedFields = $$('[data-repair]:checked').map(el => el.dataset.repair);
       if (!selectedFields.length) { toast(tr('请选择要修复的字段', 'Select at least one field'), 'error'); return; }
-      try { localStorage.setItem(storeKey, JSON.stringify(selectedFields)); } catch (e) { /* 忽略 */ }
+      const overwriteMedia = $('#repairMediaMode').value === 'overwrite';
+      try {
+        localStorage.setItem(storeKey, JSON.stringify(selectedFields));
+        localStorage.setItem(modeKey, overwriteMedia ? 'overwrite' : 'fill');
+      } catch (e) { /* 忽略 */ }
       const files = [...state.selected];
       if (!files.length) { toast(tr('请先选择文件', 'Select files first'), 'error'); return; }
 
@@ -1110,6 +1184,7 @@
       btn.textContent = tr('修复中…', 'Repairing…');
       cancelBtn.disabled = true;
       $$('[data-repair]').forEach(el => el.disabled = true);
+      $('#repairMediaMode').disabled = true;
       $('#repairProgress').hidden = false;
       $('#repairTotal').textContent = total;
 
@@ -1131,7 +1206,7 @@
         try {
           const r = await api('/api/repair', {
             method: 'POST',
-            body: { files: [file], fields: selectedFields, write: true, sources: state.activeSources },
+            body: { files: [file], fields: selectedFields, write: true, sources: state.activeSources, overwrite_media: overwriteMedia },
           });
           const item = r.results && r.results[0];
           if (item) status = item.status || 'error';
@@ -1154,7 +1229,7 @@
         await loadFiles(state.path);
         if (state.current) await selectFile(state.current);
       };
-      toast(tr(`修复完成：${fixed} / ${total} 个文件已补全`, `Repair complete: ${fixed} / ${total} files enriched`), 'success');
+      toast(tr(`修复完成：${fixed} / ${total} 个文件已更新`, `Repair complete: ${fixed} / ${total} files updated`), 'success');
     };
   };
 
