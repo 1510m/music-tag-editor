@@ -150,6 +150,8 @@
     library:        { zh: '音乐库', en: 'Library' },
     refresh:        { zh: '刷新', en: 'Refresh' },
     loading:        { zh: '加载中…', en: 'Loading…' },
+    scanning:       { zh: '正在扫描音乐文件…', en: 'Scanning music files…' },
+    scanningHint:   { zh: '大目录首次扫描可能需要几十秒，请稍候', en: 'First scan of a large folder may take a while' },
     audioFiles:     { zh: '音频文件', en: 'Audio files' },
     selected:       { zh: '已选', en: 'Selected' },
     searchPlaceholder: { zh: '筛选标题、艺术家、专辑…', en: 'Filter title, artist, album…' },
@@ -354,7 +356,19 @@
     $$('.dir-item', list).forEach(el => el.onclick = () => loadDir(el.dataset.path));
   }
 
+  // 扫描提示：超过 200ms 才显示，避免小目录快速加载时闪烁
+  let scanLoadingTimer = null;
+  function showScanLoading() {
+    clearTimeout(scanLoadingTimer);
+    scanLoadingTimer = setTimeout(() => { $('#scanOverlay').hidden = false; }, 200);
+  }
+  function hideScanLoading() {
+    clearTimeout(scanLoadingTimer);
+    $('#scanOverlay').hidden = true;
+  }
+
   async function loadFiles(path) {
+    showScanLoading();
     try {
       const data = await api(`/api/files?path=${encodeURIComponent(path || '')}&recursive=false`);
       state.files = data.files || [];
@@ -363,6 +377,8 @@
       renderFiles();
     } catch (e) {
       toast(e.message, 'error');
+    } finally {
+      hideScanLoading();
     }
   }
 

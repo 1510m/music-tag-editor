@@ -120,13 +120,20 @@
           <span class="col-status" data-i18n="tags">标签</span>
           <span class="col-duration" data-i18n="duration">时长</span>
         </div>
-        <div class="file-list" id="fileList">
-          <div class="empty-state">
-            <div class="empty-icon">
-              <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+        <div class="list-area">
+          <div class="file-list" id="fileList">
+            <div class="empty-state">
+              <div class="empty-icon">
+                <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+              </div>
+              <h3 data-i18n="emptyStart">选择左侧目录开始</h3>
+              <p data-i18n="emptyHint">浏览音乐库中的文件夹，点击文件行在右侧查看标签，点击歌曲名称打开详情</p>
             </div>
-            <h3 data-i18n="emptyStart">选择左侧目录开始</h3>
-            <p data-i18n="emptyHint">浏览音乐库中的文件夹，点击文件行在右侧查看标签，点击歌曲名称打开详情</p>
+          </div>
+          <div class="scan-overlay" id="scanOverlay" hidden>
+            <div class="scan-spinner"></div>
+            <div class="scan-title" data-i18n="scanning">正在扫描音乐文件…</div>
+            <div class="scan-sub" data-i18n="scanningHint">大目录首次扫描可能需要几十秒，请稍候</div>
           </div>
         </div>
         <div class="pagination" id="pagination" hidden>
