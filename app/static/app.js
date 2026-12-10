@@ -18,6 +18,9 @@
     filter: '',
     filters: { artist: '', album: '', cover: '', lyrics: '' },
     sort: { key: '', dir: 'asc' },
+    page: 1,
+    pageSize: 100,
+    _renderKey: '',
     coverData: null,
     scrape: { results: [], selected: null, keyword: '', target: null },
   };
@@ -474,7 +477,18 @@
     updateSelectionStats();
     updateFilterUI(files.length);
 
+    // 筛选/排序/切换目录时回到第 1 页；同一视图内勾选行保持当前页
+    const viewKey = [state.path, state.filter, JSON.stringify(state.filters),
+      state.sort.key, state.sort.dir].join('|');
+    if (state._renderKey !== viewKey) { state._renderKey = viewKey; state.page = 1; }
+    const pageSize = state.pageSize === 'all' ? Math.max(files.length, 1) : state.pageSize;
+    const totalPages = Math.max(1, Math.ceil(files.length / pageSize));
+    state.page = Math.min(Math.max(1, state.page), totalPages);
+    const start = (state.page - 1) * pageSize;
+    const pageFiles = files.slice(start, start + pageSize);
+
     if (!files.length) {
+      $('#pagination').hidden = true;
       list.innerHTML = `<div class="empty-state"><div class="empty-icon">
         <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
         </div><h3>${state.files.length ? tr('没有匹配的文件', 'No matching files') : tr('当前目录没有音频文件', 'No audio files in this folder')}</h3>
@@ -482,7 +496,7 @@
       return;
     }
 
-    list.innerHTML = files.map(f => `
+    list.innerHTML = pageFiles.map(f => `
       <div class="file-row ${state.selected.has(f.path) ? 'selected' : ''} ${state.current === f.path ? 'active' : ''}" data-path="${esc(f.path)}">
         <span><input type="checkbox" class="row-check" ${state.selected.has(f.path) ? 'checked' : ''} /></span>
         <span class="thumb">${f.has_cover ? `<img loading="lazy" src="/api/cover?path=${encodeURIComponent(f.path)}" onerror="this.parentElement.textContent='♪'" />` : '♪'}</span>
@@ -518,7 +532,32 @@
         updateSelectionStats();
       });
     }
+    renderPagination(files.length, totalPages, start, pageFiles.length);
   }
+
+  function renderPagination(total, totalPages, start, shown) {
+    const bar = $('#pagination');
+    bar.hidden = total <= 0;
+    $('#pageInfo').textContent = tr(
+      `显示 ${start + 1}-${start + shown} / ${total} 首`,
+      `Showing ${start + 1}-${start + shown} of ${total}`);
+    $('#pageIndicator').textContent = `${state.page} / ${totalPages}`;
+    $('#prevPage').disabled = state.page <= 1;
+    $('#nextPage').disabled = state.page >= totalPages;
+    $('#pageSize').value = String(state.pageSize);
+  }
+
+  $('#prevPage').onclick = () => {
+    if (state.page <= 1) return;
+    state.page -= 1; renderFiles(); $('#fileList').scrollTop = 0;
+  };
+  $('#nextPage').onclick = () => {
+    state.page += 1; renderFiles(); $('#fileList').scrollTop = 0;
+  };
+  $('#pageSize').onchange = (e) => {
+    state.pageSize = e.target.value === 'all' ? 'all' : Number(e.target.value);
+    state.page = 1; renderFiles(); $('#fileList').scrollTop = 0;
+  };
 
   function updateSelectionStats() {
     $('#statSelected').textContent = state.selected.size;

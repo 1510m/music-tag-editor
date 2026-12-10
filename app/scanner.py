@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -11,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from .config import MUSIC_ROOT
+from .config import CONFIG_DIR, MUSIC_ROOT
 from .metadata import is_supported, read_tags
 
 logger = logging.getLogger(__name__)
@@ -22,7 +23,44 @@ _SCAN_WORKERS = max(4, min(16, (os.cpu_count() or 4) * 2))
 # 标签缓存：{(绝对路径): (mtime_ns, size, entry)}，避免重复进入目录时重新解析
 _TAG_CACHE: dict[str, tuple[int, int, dict[str, Any]]] = {}
 _TAG_CACHE_LOCK = threading.Lock()
+_DISK_CACHE_LOCK = threading.Lock()
 _TAG_CACHE_MAX = 50000
+_CACHE_FILE = CONFIG_DIR / "tags-cache.json"
+
+
+def _load_disk_cache() -> None:
+    """启动时复用上次的标签缓存（mtime + size 校验），避免慢速磁盘重复全量扫描"""
+    global _TAG_CACHE
+    try:
+        if not _CACHE_FILE.is_file():
+            return
+        data = json.loads(_CACHE_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            _TAG_CACHE = {
+                key: (int(val[0]), int(val[1]), val[2])
+                for key, val in data.items()
+                if isinstance(val, list) and len(val) == 3 and isinstance(val[2], dict)
+            }
+            logger.info("已加载标签缓存: %d 条", len(_TAG_CACHE))
+    except Exception as exc:
+        logger.warning("读取标签缓存失败: %s", exc)
+
+
+def _save_disk_cache() -> None:
+    """原子写入磁盘缓存，避免并发扫描写入同一个临时文件"""
+    try:
+        with _DISK_CACHE_LOCK:
+            with _TAG_CACHE_LOCK:
+                data = {key: [val[0], val[1], val[2]] for key, val in _TAG_CACHE.items()}
+            _CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = _CACHE_FILE.with_name(_CACHE_FILE.name + ".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, _CACHE_FILE)
+    except Exception as exc:
+        logger.warning("保存标签缓存失败: %s", exc)
+
+
+_load_disk_cache()
 
 
 def _cache_get(path: Path, mtime_ns: int, size: int) -> dict[str, Any] | None:
@@ -48,6 +86,7 @@ def invalidate_cache(path: str | Path | None = None) -> None:
             _TAG_CACHE.clear()
         else:
             _TAG_CACHE.pop(str(path), None)
+    _save_disk_cache()
 
 
 def resolve_path(rel: str | None) -> Path:
@@ -111,10 +150,10 @@ def browse(rel: str | None = None) -> dict[str, Any]:
     }
 
 
-def _entry_for(p: Path) -> dict[str, Any]:
+def _entry_for(p: Path, st: os.stat_result | None = None) -> dict[str, Any]:
     """读取单个文件的列表摘要（不含封面二进制，命中缓存则直接复用）"""
     try:
-        stat = p.stat()
+        stat = st if st is not None else p.stat()
     except OSError as exc:
         raise FileNotFoundError(str(exc)) from exc
     cached = _cache_get(p, stat.st_mtime_ns, stat.st_size)
@@ -148,33 +187,53 @@ def scan(rel: str | None = None, recursive: bool = True) -> list[dict[str, Any]]
     path = resolve_path(rel)
     if not path.exists():
         raise FileNotFoundError(f"路径不存在: {rel}")
-    paths: list[Path] = []
+    # 每个文件只做一次 stat：scandir 的 DirEntry 自带缓存的 stat，
+    # 比 rglob + is_file() + Path.stat() 的三次调用快得多（慢速磁盘上差异明显）
+    paths: list[tuple[Path, os.stat_result]] = []
     if path.is_file():
         if is_supported(path):
-            paths = [path]
+            paths = [(path, path.stat())]
     elif recursive:
-        paths = [p for p in path.rglob("*") if p.is_file() and is_supported(p)]
+        for root, _dirs, names in os.walk(path):
+            for name in names:
+                if not is_supported(name):
+                    continue
+                full = Path(root) / name
+                try:
+                    paths.append((full, full.stat()))
+                except OSError:
+                    continue
     else:
-        paths = [p for p in path.iterdir() if p.is_file() and is_supported(p)]
+        with os.scandir(path) as entries:
+            for entry in entries:
+                if not entry.is_file() or not is_supported(entry.name):
+                    continue
+                try:
+                    paths.append((Path(entry.path), entry.stat()))
+                except OSError:
+                    continue
 
-    paths.sort(key=lambda x: str(x).lower())
+    paths.sort(key=lambda item: str(item[0]).lower())
     if not paths:
         return []
 
-    def safe_entry(target: Path) -> dict[str, Any]:
+    def safe_entry(target: tuple[Path, os.stat_result]) -> dict[str, Any]:
+        p, st = target
         try:
-            return _entry_for(target)
+            return _entry_for(p, st)
         except Exception as exc:
-            logger.warning("扫描文件失败 %s: %s", target, exc)
+            logger.warning("扫描文件失败 %s: %s", p, exc)
             return {
-                "path": rel_path(target), "name": target.name, "title": target.stem,
-                "artist": "", "album": "", "format": target.suffix.lower().lstrip("."),
+                "path": rel_path(p), "name": p.name, "title": p.stem,
+                "artist": "", "album": "", "format": p.suffix.lower().lstrip("."),
                 "error": str(exc),
             }
 
     # 文件较少时串行更快（避免线程池调度开销）
     if len(paths) <= 64:
-        return [safe_entry(p) for p in paths]
+        result = [safe_entry(p) for p in paths]
+        _save_disk_cache()
+        return result
 
     # 大目录按块并行：每个线程处理一整段，避免逐个任务调度的开销
     workers = min(_SCAN_WORKERS, max(2, len(paths) // 32))
@@ -184,7 +243,9 @@ def scan(rel: str | None = None, recursive: bool = True) -> list[dict[str, Any]]
     with ThreadPoolExecutor(max_workers=len(chunks)) as pool:
         parts = list(pool.map(lambda chunk: [safe_entry(p) for p in chunk], chunks))
 
-    return [entry for part in parts for entry in part]
+    result = [entry for part in parts for entry in part]
+    _save_disk_cache()
+    return result
 
 
 def organize_file(rel: str, pattern: str = "{artist}/{album}/{track:02d} - {title}",

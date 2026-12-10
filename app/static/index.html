@@ -129,6 +129,20 @@
             <p data-i18n="emptyHint">浏览音乐库中的文件夹，点击文件行在右侧查看标签，点击歌曲名称打开详情</p>
           </div>
         </div>
+        <div class="pagination" id="pagination" hidden>
+          <span id="pageInfo">—</span>
+          <div class="page-controls">
+            <select id="pageSize" title="每页显示数量">
+              <option value="100">100 / 页</option>
+              <option value="200">200 / 页</option>
+              <option value="500">500 / 页</option>
+              <option value="all">全部</option>
+            </select>
+            <button class="mini-btn" id="prevPage" title="上一页">‹</button>
+            <span id="pageIndicator">1 / 1</span>
+            <button class="mini-btn" id="nextPage" title="下一页">›</button>
+          </div>
+        </div>
       </main>
 
       <!-- 右侧标签编辑器 -->
